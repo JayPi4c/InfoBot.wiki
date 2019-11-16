@@ -1,4 +1,6 @@
-# Einrichtung des Arduino
+# Kapitel 1
+
+Einrichtung des Arduinos.
 
 ## Hardware
 
