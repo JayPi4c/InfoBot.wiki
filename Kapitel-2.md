@@ -7,6 +7,8 @@ An dieser Stelle sei also auf Posts hingewiesen, die entsprechende Dienste vorst
 * https://www.hackster.io/detox/transmit-esp8266-data-to-google-sheets-8fc617
 * https://medium.com/@varuldcube100/sht25-googlesheets-googlescript-27912740e74a
 
+Ebenfalls sei hier einmal deutlich betont, dass der Großteil des Codes nicht von mir persönlich stammt, sondern von diesem [Blog](https://blog.peterplucinski.com/writing-to-google-sheets-using-node/) stammt. Aber auch dieser hat sich sehr an dem [Quickstart Beispiel](https://developers.google.com/sheets/api/quickstart/nodejs) von Google selbst orientiert. Ich selbst habe nur ein paar Kleinigkeiten an meine Bedürfnisse angepasst.
+
 ## Vorbereitung
 Bevor wir anfangen können zu coden müssen wir erst ein paar Vorbereitungen treffen.
 Beginnen wir mit dem Spreadsheet von Google. Erstellen wir unter Google Docs ein Tabellendokument und bennen die erste Zeile wie folgt:
@@ -146,6 +148,94 @@ function createServerAndGoogleSheetsObj(oAuth2Client) {
     });
 }
 ```
-Ab hier wird wieder interessant für uns. Hier wird nämlich aus dem ``oAuth2Client``-Objekt ein sheets-Objekt erstellt, mit dem dann Daten an die Tabelle geschickt oder heruntergeladen werden können. Weiterhin wird der Server erstellt, der auf unsere Anfragen hören soll, die der Arduino an unsere Webhook schickt. Die ``response.setHeader(...)``-Methoden sind dazu da, um Anfragen an den Server zu gestatten.
+Ab hier wird es wieder interessant für uns. Hier wird nämlich aus dem ``oAuth2Client``-Objekt ein sheets-Objekt erstellt, mit dem dann Daten an die Tabelle geschickt oder heruntergeladen werden können. Weiterhin wird der Server erstellt, der auf unsere Anfragen hören soll, die der Arduino an unsere Webhook schickt. Die ``response.setHeader(...)``-Methoden sind dazu da, um Anfragen an den Server zu gestatten.
 Nun müssen wir differenzieren. Es gibt unter anderen HTTP-POST-Requests und HTTP-GET_Requests. Die genauen Unterschiede kann ich an dieser Stelle noch nicht erklären und mir fehlen auch die Quellen, die diese Sachen gut erklären können. Ich hoffe in nächster Zeit an dieser Stelle gute Quelle folgen lassen zu können.
-Für uns kommen eignetlich nur die POST-Requests in Frage, da wir auch Daten übermitteln wollen. Bekommen wir eine POST-Request müssen wir die Übertragung der Daten abwarten und können diese dann in Google Sheets speichern. Hierfür dient die Funktion ``saveDataAndSendResponse``. Bekommen wir eine GET-Request wird diese mehr oder weniger nur abgefangen.
+Für uns kommen eignetlich nur die POST-Requests in Frage, da wir auch Daten übermitteln wollen. Bekommen wir eine POST-Request müssen wir die Übertragung der Daten abwarten und können diese dann in Google Sheets speichern. Hierfür dient die Funktion ``saveDataAndSendResponse``.Diese wird erst aufgerufen, wenn die Request komplett übermittelt wurde, sodass auch die Daten komplett angekommen sind und ausgelesen wurden. Erreichen tun wir dies, indem wir dem ``'end'``-Event der request einen Listener anfügen.
+Bekommen wir eine GET-Request wird diese mehr oder weniger nur abgefangen. Das Letzte, dass in dieser Funktion noch passiert ist, den Server zu starten. Dies passiert mit dem Aufruf der Methode ``listen(...)`` des server-Objekts.
+
+### saveDataAndSendResponse-Funktion
+Und abschließend unser Kernelement.
+```javascript
+function saveDataAndSendResponse(data, googleSheetsObj, response) {
+
+    // data is an array of arrays
+    // each inner array is a row
+    // each array element (of an inner array) is a column
+    let resource = {
+        values: data,
+    };
+
+    googleSheetsObj.spreadsheets.values.append({
+        spreadsheetId: SPREADSHEET_ID,
+        range: RANGE,
+        valueInputOption: 'RAW',
+        resource,
+    }, (err, result) => {
+        if (err) {
+            console.log(err);
+            response.end('An error occurd while attempting to save data. See console output.');
+        } else {
+            const responseText = `${result.data.updates.updatedCells} cells appended.`;
+            console.log(responseText);
+            response.end(responseText);
+        }
+    });
+}
+```
+
+Hier werden die Daten, die uns die POST-Request übermittelt hat mittels des sheets-Objekt an Google Sheets geschickt. Wer noch weitere Informationen haben möchte, dem sei die [Dokumentation](https://developers.google.com/sheets/api/samples/writing) von Google ans Herz gelegt. Kurz gesagt: Die Daten werden in die nächste Zeile der Tabelle eingefügt.
+
+## Test
+
+Nun ist der Server soweit und kann das erste Mal gestartet werden. Dies machen wir, indem wir in der Konsole ``node index.js`` eingeben. Infolge dessen wird in der Konsole ein Link geschrieben, den wir im Browser öffnen können und uns mittels Google anmelden können. Nach der erfolgreichen Anmeldung wird uns, ebenfalls im Browser, ein Code angezeigt, den wir nun kopieren und dann in die Konsole einfügen. Nach einem bestätigen des Codes mit der <kbd>&#8629;</kbd> (Enter)-Taste, wird der Server gestartet.
+
+### GET-Request
+
+Im Browser können wir nun die Adresse ``localhost:3000`` eingeben und erhalten folgendes Ergebnis:
+![GET-Request-Example](https://user-images.githubusercontent.com/32594337/68995216-72ef8e80-088b-11ea-9547-a17820e83805.png)
+
+### POST-Request
+
+Für eine POST-Request müssen wir etwas weiter ausholen, schließlich wollen wir die Daten ja nach unserem Format verschicken. Wir könnten an dieser Stelle auch schon den Arduino einbinden, aber das wird in Kapitel 3 nochmal etwas genauer erklärt. Wie also testen wir die POST-Requests?
+Da wir eigentlich nur den body der POST-Request testen müssen können wir ein kleines Skript in einer seperaten HTML-Datei schreiben, dass dann auf einen Knopfdruck eine POST-Request versendet. Eine mögliche HTML-Seite könnte wie folgt aussehen:
+```HTML
+<!DOCTYPE html>
+<html lang="de" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <title>Webhook Test</title>
+  <script type="text/javascript">
+    function runClick() {
+      var xmlhttp = new XMLHttpRequest(); // new HttpRequest instance
+      xmlhttp.open("POST", "http://localhost:3000/");
+      xmlhttp.setRequestHeader("Content-Type", "application/json");
+      // an array includes values in a row as follows:
+      //[timestamp, temperature, humidity]
+      let timestamp = new Date().getTime();
+      let temperature = 20-(5-Math.random()*10);
+      let humidity = 80 - (10-Math.random()*20);
+      xmlhttp.send(JSON.stringify({data:[[timestamp,temperature, humidity]]}));
+    }
+  </script>
+</head>
+<body>
+  <button type="button" onclick="runClick()">Test</button>
+</body>
+</html>
+```
+
+Auf Knopfdruck wird die Funktion ``runClick()`` ausgeführt. In dieser werden zufällig Werte generiert, die dann an den Server geschickt werden. Der timestamp ist der aktuelle unixtimestamp zum Zeitpunkt des Klickens. Weiterhin wird zufällig eine Temperatur zwischen 15 und 25 generiert und eine Luftfeuchtigkeit zwischen 70 und 90.
+```json
+{
+   data:[
+      [
+         timestamp,
+         temperature,
+         humidity
+      ]
+   ]
+}
+```
+
+Öffnen wir diese Seite im Browser und klicken auf den Knopf Test, dann können wir in der Konsole die Ausgabe ``3 cells appended.`` sehen. Werfen wir nun einen Blick in die Google Tabelle, dann sehen wir, dass die Daten in der Tabelle gespeichert sind:
+![filledTable](https://user-images.githubusercontent.com/32594337/68995455-67519700-088e-11ea-9090-6eaa092334d5.png)
